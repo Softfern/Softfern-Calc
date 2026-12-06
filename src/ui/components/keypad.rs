@@ -1,48 +1,51 @@
-//! Calculator keypads. Every button sends a real message; no placeholder keys.
+//! Calculator keypads. Every key sends a real message; no placeholder keys.
 
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
+use softfern_ui::theme::Theme;
 
-use crate::app::{MemoryAction, Message};
+use crate::app::{AppState, MemoryAction, Message};
 use crate::calculator::{Base, UnaryOperation};
-use crate::themes::{AppPalette, ButtonKind};
-use crate::ui::components::button::key_button;
+use crate::ui::components::controls::{KeyTone, key_button};
 
-fn key_height(state: &crate::app::AppState) -> f32 {
-    if state.config.appearance.compact {
-        36.0
-    } else {
-        44.0
-    }
-}
-
-fn key_row<'a>(
-    keys: &[(&'a str, Message, ButtonKind)],
-    state: &crate::app::AppState,
-    palette: AppPalette,
+fn key_row_optional<'a>(
+    theme: &Theme,
+    state: &AppState,
+    keys: &[(&'a str, Option<Message>, KeyTone)],
 ) -> Element<'a, Message> {
     let mut controls = row![]
-        .spacing(state.config.appearance.button_spacing as f32)
+        .spacing(f32::from(state.config.appearance.button_spacing) * theme.scale)
         .align_y(Alignment::Center);
-    for (label, message, kind) in keys {
+    for (label, message, tone) in keys {
         controls = controls.push(key_button(
+            theme,
             label,
+            *tone,
             message.clone(),
-            palette,
-            *kind,
-            state.config.appearance.font_size + 2,
-            key_height(state),
+            state.config.appearance.compact,
         ));
     }
     controls.width(Length::Fill).into()
 }
 
-pub fn standard(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let digit = ButtonKind::Secondary;
-    let function = ButtonKind::Ghost;
-    let operator = ButtonKind::Active;
-    let primary = ButtonKind::Primary;
+fn key_row<'a>(
+    theme: &Theme,
+    state: &AppState,
+    keys: &[(&'a str, Message, KeyTone)],
+) -> Element<'a, Message> {
+    let keys: Vec<_> = keys
+        .iter()
+        .map(|(label, message, tone)| (*label, Some(message.clone()), *tone))
+        .collect();
+    key_row_optional(theme, state, &keys)
+}
+
+pub fn standard(state: &AppState) -> Element<'_, Message> {
+    let theme = state.theme();
+    let digit = KeyTone::Digit;
+    let function = KeyTone::Function;
+    let operator = KeyTone::Operator;
+    let primary = KeyTone::Primary;
 
     let rows = vec![
         vec![
@@ -85,7 +88,7 @@ pub fn standard(state: &crate::app::AppState) -> Element<'_, Message> {
             ("+", Message::Input("+".into()), operator),
         ],
         vec![
-            ("C", Message::ClearAll, ButtonKind::Danger),
+            ("C", Message::ClearAll, KeyTone::Danger),
             ("CE", Message::ClearEntry, function),
             ("⌫", Message::Backspace, function),
             ("=", Message::Evaluate, primary),
@@ -93,27 +96,26 @@ pub fn standard(state: &crate::app::AppState) -> Element<'_, Message> {
     ];
 
     let mut controls = column![]
-        .spacing(state.config.appearance.button_spacing as f32)
+        .spacing(f32::from(state.config.appearance.button_spacing) * theme.scale)
         .width(Length::Fill);
     for keys in rows {
-        controls = controls.push(key_row(&keys, state, palette));
+        controls = controls.push(key_row(&theme, state, &keys));
     }
     controls.into()
 }
 
-pub fn scientific(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let function = ButtonKind::Ghost;
-    let operator = ButtonKind::Active;
+pub fn scientific(state: &AppState) -> Element<'_, Message> {
+    let theme = state.theme();
+    let function = KeyTone::Function;
+    let operator = KeyTone::Operator;
     let inverse = if state.sci_inverse {
-        ButtonKind::Active
+        KeyTone::Operator
     } else {
-        ButtonKind::Ghost
+        KeyTone::Function
     };
+    let spacing = f32::from(state.config.appearance.button_spacing) * theme.scale;
 
-    let mut controls = column![]
-        .spacing(state.config.appearance.button_spacing as f32)
-        .width(Length::Fill);
+    let mut controls = column![].spacing(spacing).width(Length::Fill);
 
     let trig = if state.sci_inverse {
         vec![
@@ -128,35 +130,34 @@ pub fn scientific(state: &crate::app::AppState) -> Element<'_, Message> {
             ("tan", Message::Input("tan(".into()), function),
         ]
     };
+
     let mut first = row![]
-        .spacing(state.config.appearance.button_spacing as f32)
+        .spacing(spacing)
+        .align_y(Alignment::Center)
         .push(key_button(
+            &theme,
             "INV",
-            Message::ToggleInverse,
-            palette,
             inverse,
-            12,
-            key_height(state),
+            Some(Message::ToggleInverse),
+            state.config.appearance.compact,
         ));
-    for (label, message, kind) in trig {
+    for (label, message, tone) in trig {
         first = first.push(key_button(
+            &theme,
             label,
-            message,
-            palette,
-            kind,
-            12,
-            key_height(state),
+            tone,
+            Some(message),
+            state.config.appearance.compact,
         ));
     }
     first = first.push(key_button(
+        &theme,
         state.config.calculator.angle.label(),
-        Message::ToggleAngle,
-        palette,
-        ButtonKind::Active,
-        12,
-        key_height(state),
+        operator,
+        Some(Message::ToggleAngle),
+        state.config.appearance.compact,
     ));
-    controls = controls.push(first);
+    controls = controls.push(first.width(Length::Fill));
 
     let second = [
         ("ln", Message::Input("ln(".into()), function),
@@ -165,7 +166,7 @@ pub fn scientific(state: &crate::app::AppState) -> Element<'_, Message> {
         ("xʸ", Message::Input("^".into()), operator),
         ("n!", Message::Unary(UnaryOperation::Factorial), function),
     ];
-    controls = controls.push(key_row(&second, state, palette));
+    controls = controls.push(key_row(&theme, state, &second));
 
     let third = [
         ("π", Message::Input("pi".into()), function),
@@ -174,48 +175,38 @@ pub fn scientific(state: &crate::app::AppState) -> Element<'_, Message> {
         ("10ˣ", Message::Input("10^".into()), function),
         ("%", Message::Input("%".into()), function),
     ];
-    controls = controls.push(key_row(&third, state, palette));
-
+    controls = controls.push(key_row(&theme, state, &third));
     controls = controls.push(standard(state));
     controls.into()
 }
 
-pub fn programmer(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let digit = ButtonKind::Secondary;
-    let function = ButtonKind::Ghost;
-    let operator = ButtonKind::Active;
-    let primary = ButtonKind::Primary;
+pub fn programmer(state: &AppState) -> Element<'_, Message> {
+    let theme = state.theme();
+    let digit = KeyTone::Digit;
+    let function = KeyTone::Function;
+    let operator = KeyTone::Operator;
+    let primary = KeyTone::Primary;
     let hexadecimal = state.programmer.base == Base::Hexadecimal;
-    let hex_key = |letter: &str| {
-        if hexadecimal {
-            (Message::Input(letter.to_owned()), digit)
-        } else {
-            (Message::Noop, function)
-        }
+    let hex_tone = if hexadecimal { digit } else { function };
+    let hex = |letter: &'static str| -> Option<Message> {
+        hexadecimal.then(|| Message::Input(letter.to_owned()))
     };
-    let (a, a_kind) = hex_key("A");
-    let (b, b_kind) = hex_key("B");
-    let (c, c_kind) = hex_key("C");
-    let (d, d_kind) = hex_key("D");
-    let (e, e_kind) = hex_key("E");
-    let (f, f_kind) = hex_key("F");
+    let hex_row_one: Vec<(&'static str, Option<Message>, KeyTone)> = vec![
+        ("A", hex("A"), hex_tone),
+        ("B", hex("B"), hex_tone),
+        ("C", hex("C"), hex_tone),
+        ("D", hex("D"), hex_tone),
+        ("E", hex("E"), hex_tone),
+    ];
+    let hex_row_two: Vec<(&'static str, Option<Message>, KeyTone)> = vec![
+        ("F", hex("F"), hex_tone),
+        ("0", Some(Message::Input("0".into())), digit),
+        ("1", Some(Message::Input("1".into())), digit),
+        ("2", Some(Message::Input("2".into())), digit),
+        ("3", Some(Message::Input("3".into())), digit),
+    ];
 
-    let rows: Vec<Vec<(&'static str, Message, ButtonKind)>> = vec![
-        vec![
-            ("A", a, a_kind),
-            ("B", b, b_kind),
-            ("C", c, c_kind),
-            ("D", d, d_kind),
-            ("E", e, e_kind),
-        ],
-        vec![
-            ("F", f, f_kind),
-            ("0", Message::Input("0".into()), digit),
-            ("1", Message::Input("1".into()), digit),
-            ("2", Message::Input("2".into()), digit),
-            ("3", Message::Input("3".into()), digit),
-        ],
+    let rows: Vec<Vec<(&'static str, Message, KeyTone)>> = vec![
         vec![
             ("4", Message::Input("4".into()), digit),
             ("5", Message::Input("5".into()), digit),
@@ -246,18 +237,20 @@ pub fn programmer(state: &crate::app::AppState) -> Element<'_, Message> {
         ],
         vec![
             ("CE", Message::ClearEntry, function),
-            ("C", Message::ClearAll, ButtonKind::Danger),
+            ("C", Message::ClearAll, KeyTone::Danger),
             ("±", Message::ToggleSign, function),
             ("=", Message::Evaluate, primary),
-            ("0", Message::Input("0".into()), digit),
+            ("00", Message::Input("00".into()), digit),
         ],
     ];
 
     let mut controls = column![]
-        .spacing(state.config.appearance.button_spacing as f32)
+        .spacing(f32::from(state.config.appearance.button_spacing) * theme.scale)
         .width(Length::Fill);
+    controls = controls.push(key_row_optional(&theme, state, &hex_row_one));
+    controls = controls.push(key_row_optional(&theme, state, &hex_row_two));
     for keys in rows {
-        controls = controls.push(key_row(&keys, state, palette));
+        controls = controls.push(key_row(&theme, state, &keys));
     }
     controls.into()
 }

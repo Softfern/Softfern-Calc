@@ -768,6 +768,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "directories"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f5094c54661b38d03bd7e50df373292118db60b585c08a411c6d840017fe7d"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
 name = "dirs"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3511,7 +3520,7 @@ dependencies = [
 
 [[package]]
 name = "softfern-calc"
-version = "0.3.0"
+version = "0.1.0"
 dependencies = [
  "auto-launch",
  "chrono",
@@ -3522,10 +3531,57 @@ dependencies = [
  "rust_decimal",
  "serde",
  "serde_json",
+ "softfern-config",
+ "softfern-core",
+ "softfern-icons",
+ "softfern-ui",
  "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "softfern-config"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86ecf77d8ec2c5f8312a7d8aca9ba9d884e7a5b5eea55291d0bcefbe09d0afc3"
+dependencies = [
+ "directories",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "softfern-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7165fa285d8f853942b391d60dd5423ed9a244a15b7449f51f1fcaf8366164d8"
+dependencies = [
+ "softfern-icons",
+ "softfern-ui",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "softfern-icons"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "316c63bc4fda4c1167662c66e8cdc8daa02747260a3f0f1487f6a15b7010429e"
+dependencies = [
+ "iced",
+]
+
+[[package]]
+name = "softfern-ui"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e55aabc7dd1df2fadfdc7d36d021a23fa936ab43b13e17e58ff2309f12918ad"
+dependencies = [
+ "iced",
+ "softfern-icons",
 ]
 
 [[package]]

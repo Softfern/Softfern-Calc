@@ -1,5 +1,4 @@
-pub mod button;
+pub mod controls;
 pub mod display;
 pub mod history;
-pub mod icon;
 pub mod keypad;

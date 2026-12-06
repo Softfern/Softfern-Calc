@@ -1,5 +1,7 @@
 //! Offline unit conversions. All data is compiled into the binary.
 
+use std::fmt;
+
 use super::engine::CalcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -15,6 +17,12 @@ pub enum Category {
     Pressure,
     DigitalStorage,
     Angle,
+}
+
+impl fmt::Display for Category {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
 }
 
 impl Category {
@@ -59,6 +67,12 @@ pub struct Unit {
     pub symbol: &'static str,
     pub factor: f64,
     pub offset: f64,
+}
+
+impl fmt::Display for Unit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} ({})", self.name, self.symbol)
+    }
 }
 
 impl Unit {

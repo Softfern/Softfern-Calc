@@ -3,10 +3,15 @@
 use std::str::FromStr;
 
 use iced::keyboard::{self, Key, Modifiers, key};
-use iced::widget::{Space, column, row, stack, text};
+use iced::widget::{Space, column, container, row, stack};
 use iced::{Element, Length, Point, Size, Subscription, Task, window};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
+use softfern_ui::components::text as ui_text;
+use softfern_ui::theme::{ControlSize, RadiusToken, Space as Gap, Theme};
+use softfern_ui::{
+    ButtonVariant, Icon, NotificationKind, dropdown, icon_button, notification, toolbar,
+};
 
 use crate::calculator::{
     self, AngleMode, Base, BitWidth, Category, EvalContext, RoundingMode, ScientificNotation,
@@ -14,10 +19,8 @@ use crate::calculator::{
 };
 use crate::config::{CalculatorMode, Config, ThemeMode};
 use crate::history::History;
-use crate::themes::{self, AppPalette, ButtonKind};
-use crate::ui::components::button::{icon_button, segmented};
-use crate::ui::components::icon::{self, Icon};
 use crate::ui::pages::{calculator as calculator_page, settings as settings_page};
+use crate::ui::theme as ui_theme;
 use crate::utils::default_export_name;
 use crate::{APP_NAME, REPOSITORY_URL, platform};
 
@@ -115,6 +118,9 @@ pub struct AppState {
     pub history_search: String,
     pub settings_open: bool,
     pub settings_tab: SettingsTab,
+    /// Draft text for the accent-color field. It can temporarily be invalid
+    /// while the user types; only valid values are persisted and applied.
+    pub accent_input: String,
     pub programmer: ProgrammerState,
     pub converter: ConverterState,
     pub sci_inverse: bool,
@@ -142,6 +148,7 @@ pub enum Message {
     SetMode(CalculatorMode),
     ToggleHistory,
     HistorySearchChanged(String),
+    ClearHistorySearch,
     ReuseEntry(String),
     DeleteEntry(String),
     ClearHistory,
@@ -157,6 +164,10 @@ pub enum Message {
     ScaleChanged(f32),
     CompactChanged(bool),
     SpacingChanged(f32),
+    ReducedMotionChanged(bool),
+    HighContrastChanged(bool),
+    LargeTextChanged(bool),
+    FocusVisibleChanged(bool),
     DefaultModeChanged(CalculatorMode),
     PrecisionChanged(f32),
     RoundingChanged(RoundingMode),
@@ -174,6 +185,8 @@ pub enum Message {
     BitWidthChanged(BitWidth),
     SignedToggled,
     ConverterCategoryChanged(Category),
+    ConverterFromChanged(Unit),
+    ConverterToChanged(Unit),
     ConverterUnitCycled(bool),
     ConverterSwap,
     ConverterValueChanged(String),
@@ -191,9 +204,11 @@ pub enum Message {
 pub fn boot() -> (AppState, Task<Message>) {
     let config = Config::load();
     let history = History::load();
+    let initial_theme =
+        softfern_ui::theme::system_theme().map(|mode| Message::SystemThemeChanged(mode.is_dark()));
     (
         boot_with(config, history),
-        window::oldest().map(Message::WindowReady),
+        Task::batch([window::oldest().map(Message::WindowReady), initial_theme]),
     )
 }
 
@@ -205,6 +220,7 @@ pub fn boot_with(config: Config, history: History) -> AppState {
     } else {
         CalculatorMode::Standard
     };
+    let accent_input = config.appearance.accent.clone();
     AppState {
         config,
         mode,
@@ -220,6 +236,7 @@ pub fn boot_with(config: Config, history: History) -> AppState {
         history_search: String::new(),
         settings_open: false,
         settings_tab: SettingsTab::Appearance,
+        accent_input,
         programmer: ProgrammerState {
             base: Base::Decimal,
             width: BitWidth::Bits64,
@@ -236,20 +253,13 @@ pub fn boot_with(config: Config, history: History) -> AppState {
 }
 
 impl AppState {
-    pub fn palette(&self) -> AppPalette {
-        let mode = themes::effective_mode(self.config.appearance.theme, self.system_dark);
-        AppPalette::new(
-            mode,
-            &self.config.appearance.accent,
-            self.config.appearance.compact,
-        )
+    /// The complete shared Softfern theme for the current settings.
+    pub fn theme(&self) -> Theme {
+        ui_theme::app_theme(&self.config, self.system_dark)
     }
 
     pub fn iced_theme(&self) -> iced::Theme {
-        themes::iced_theme(themes::effective_mode(
-            self.config.appearance.theme,
-            self.system_dark,
-        ))
+        self.theme().iced_theme()
     }
 
     fn context(&self) -> EvalContext {
@@ -377,9 +387,49 @@ fn is_valid_setting_key(state: &AppState, character: char) -> bool {
     }
 }
 
+/// Returns the typed character, applying Shift for platforms that report the
+/// unshifted physical key instead of the logical character.
+fn input_character(key: &Key, physical: key::Physical, modifiers: Modifiers) -> Option<char> {
+    let character = key.to_latin(physical)?;
+    if !modifiers.shift() {
+        return Some(character);
+    }
+
+    Some(match character {
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        '`' => '~',
+        other => other.to_ascii_uppercase(),
+    })
+}
+
 pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
     match message {
         Message::KeyPressed(key, physical, modifiers) => {
+            // The settings page owns its text fields and controls. Do not let
+            // calculator shortcuts edit the hidden calculator state while it
+            // is open; Escape still closes the page.
+            if state.settings_open && !matches!(key, Key::Named(key::Named::Escape)) {
+                return Task::none();
+            }
             if modifiers.command() {
                 let character = key.to_latin(physical);
                 return match character {
@@ -388,10 +438,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                         iced::clipboard::write(result)
                     }
                     Some('v' | 'V') => iced::clipboard::read().map(Message::PasteText),
-                    Some('h' | 'H') => {
-                        state.history_open = !state.history_open;
-                        Task::none()
-                    }
+                    Some('h' | 'H') => update(state, Message::ToggleHistory),
                     Some('1') => update(state, Message::SetMode(CalculatorMode::Standard)),
                     Some('2') => update(state, Message::SetMode(CalculatorMode::Scientific)),
                     Some('3') => update(state, Message::SetMode(CalculatorMode::Programmer)),
@@ -431,7 +478,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     if state.settings_open {
                         return Task::none();
                     }
-                    let Some(character) = key.to_latin(physical) else {
+                    let Some(character) = input_character(&key, physical, modifiers) else {
                         return Task::none();
                     };
                     if state.focus == Focus::Converter {
@@ -637,6 +684,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         Message::SetMode(mode) => {
             state.mode = mode;
             state.settings_open = false;
+            state.accent_input = state.config.appearance.accent.clone();
             state.focus = Focus::Calculator;
             state.expression.clear();
             state.previous.clear();
@@ -653,10 +701,19 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::ToggleHistory => {
             state.history_open = !state.history_open;
+            if state.history_open {
+                state.settings_open = false;
+                state.accent_input = state.config.appearance.accent.clone();
+            }
             Task::none()
         }
         Message::HistorySearchChanged(value) => {
             state.history_search = value;
+            state.focus = Focus::Search;
+            Task::none()
+        }
+        Message::ClearHistorySearch => {
+            state.history_search.clear();
             state.focus = Focus::Search;
             Task::none()
         }
@@ -720,11 +777,13 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::OpenSettings => {
             state.settings_open = true;
+            state.accent_input = state.config.appearance.accent.clone();
             state.focus = Focus::Calculator;
             Task::none()
         }
         Message::CloseSettings => {
             state.settings_open = false;
+            state.accent_input = state.config.appearance.accent.clone();
             Task::none()
         }
         Message::SettingsTab(tab) => {
@@ -737,8 +796,9 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::AccentChanged(value) => {
-            if crate::config::is_hex_color(&value) {
-                state.config.appearance.accent = value;
+            state.accent_input = value.chars().take(7).collect();
+            if crate::config::is_hex_color(&state.accent_input) {
+                state.config.appearance.accent = state.accent_input.clone();
                 state.save_config();
             }
             Task::none()
@@ -760,6 +820,26 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::SpacingChanged(value) => {
             state.config.appearance.button_spacing = value.round() as u8;
+            state.save_config();
+            Task::none()
+        }
+        Message::ReducedMotionChanged(value) => {
+            state.config.accessibility.reduced_motion = value;
+            state.save_config();
+            Task::none()
+        }
+        Message::HighContrastChanged(value) => {
+            state.config.accessibility.high_contrast = value;
+            state.save_config();
+            Task::none()
+        }
+        Message::LargeTextChanged(value) => {
+            state.config.accessibility.large_text = value;
+            state.save_config();
+            Task::none()
+        }
+        Message::FocusVisibleChanged(value) => {
+            state.config.accessibility.focus_visible = value;
             state.save_config();
             Task::none()
         }
@@ -868,6 +948,14 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.converter.to = available.get(1).map(|unit| unit.id).unwrap_or("");
             Task::none()
         }
+        Message::ConverterFromChanged(unit) => {
+            state.converter.from = unit.id;
+            Task::none()
+        }
+        Message::ConverterToChanged(unit) => {
+            state.converter.to = unit.id;
+            Task::none()
+        }
         Message::ConverterUnitCycled(from) => {
             state.converter.cycle(from);
             Task::none()
@@ -909,7 +997,9 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::batch(tasks)
         }
         Message::WindowResized(_id, size) => {
-            if state.config.general.remember_size {
+            // Minimizing reports a zero-sized surface on some platforms; keep
+            // the last real window size instead of persisting 0×0.
+            if state.config.general.remember_size && size.width >= 400.0 && size.height >= 300.0 {
                 state.config.general.window_width = size.width;
                 state.config.general.window_height = size.height;
                 state.save_config();
@@ -919,6 +1009,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         Message::WindowPositioned(position) => {
             if state.config.general.remember_position
                 && let Some(point) = position
+                && point.x > -10_000.0
+                && point.y > -10_000.0
             {
                 state.config.general.window_x = Some(point.x);
                 state.config.general.window_y = Some(point.y);
@@ -954,8 +1046,8 @@ pub fn subscription(_state: &AppState) -> Subscription<Message> {
             } => Message::KeyPressed(key, physical_key, modifiers),
             _ => Message::Noop,
         }),
-        iced::system::theme_changes()
-            .map(|mode| Message::SystemThemeChanged(matches!(mode, iced::theme::Mode::Dark))),
+        softfern_ui::theme::system_theme_changes()
+            .map(|mode| Message::SystemThemeChanged(mode.is_dark())),
         window::close_requests().map(Message::CloseRequested),
         window::close_events().map(Message::WindowClosed),
         window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
@@ -963,64 +1055,7 @@ pub fn subscription(_state: &AppState) -> Subscription<Message> {
 }
 
 pub fn view(state: &AppState, _window: window::Id) -> Element<'_, Message> {
-    let palette = state.palette();
-    let size = state.config.appearance.font_size;
-
-    let modes = segmented(
-        CalculatorMode::all()
-            .iter()
-            .map(|mode| (*mode, mode.label(), Message::SetMode(*mode))),
-        state.mode,
-        palette,
-    );
-
-    let header = row![
-        icon::view::<Message>(Icon::Calculator, 18, palette.accent_text),
-        text(APP_NAME).size(f32::from(size) + 1.0),
-        Space::new().width(Length::Fill),
-        modes,
-        icon_button(
-            Icon::BringToFront,
-            if state.config.general.always_on_top {
-                "Disable always on top"
-            } else {
-                "Enable always on top"
-            },
-            15,
-            palette,
-            if state.config.general.always_on_top {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            Some(Message::AlwaysOnTopChanged(
-                !state.config.general.always_on_top
-            )),
-        ),
-        icon_button(
-            Icon::History,
-            "Toggle history (Ctrl+H)",
-            15,
-            palette,
-            if state.history_open {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            Some(Message::ToggleHistory),
-        ),
-        icon_button(
-            Icon::Settings,
-            "Settings (Ctrl+,)",
-            15,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::OpenSettings),
-        ),
-    ]
-    .spacing(7)
-    .align_y(iced::Alignment::Center)
-    .padding([8, 12]);
+    let theme = state.theme();
 
     let body: Element<'_, Message> = if state.settings_open {
         settings_page::view(state)
@@ -1028,44 +1063,185 @@ pub fn view(state: &AppState, _window: window::Id) -> Element<'_, Message> {
         calculator_page::view(state)
     };
 
-    let content = column![header, body]
+    let content = column![header(state, &theme), body]
         .height(Length::Fill)
         .width(Length::Fill);
 
-    if let Some(toast) = &state.toast {
-        let notice = iced::widget::container(
-            row![
-                text(toast).size(12).color(palette.text),
-                icon_button(
-                    Icon::Cross,
-                    "Dismiss message",
-                    12,
-                    palette,
-                    ButtonKind::Ghost,
-                    Some(Message::DismissToast),
-                ),
-            ]
-            .spacing(6)
-            .align_y(iced::Alignment::Center),
-        )
-        .padding([8, 12])
-        .style(move |_theme| crate::themes::surface_style(palette, 6.0));
+    let page = softfern_ui::page(&theme, content);
 
-        stack![
-            content,
-            iced::widget::container(notice)
-                .width(Length::Shrink)
-                .height(Length::Shrink)
-                .padding(crate::themes::pad(0, 0, 18, 0))
-                .align_x(iced::alignment::Horizontal::Center)
-                .align_y(iced::alignment::Vertical::Bottom),
-        ]
-        .into()
+    if let Some(toast) = &state.toast {
+        let notice = container(notification(
+            &theme,
+            NotificationKind::Info,
+            "Notice",
+            toast.clone(),
+            Some(Message::DismissToast),
+        ))
+        .width(Length::Fill)
+        .max_width(460.0 * theme.scale);
+
+        let overlay = container(notice)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: theme.space(Gap::Xl),
+                left: 0.0,
+            })
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Bottom);
+
+        stack![page, overlay].into()
     } else {
-        content.into()
+        page.into()
     }
+}
+
+fn header<'a>(state: &'a AppState, theme: &Theme) -> Element<'a, Message> {
+    let palette = theme.ui_palette();
+    let mark = container(
+        Icon::Calculator
+            .view::<Message>(theme.control_icon_size(ControlSize::Medium), palette.accent),
+    )
+    .padding(theme.space(Gap::Sm))
+    .style({
+        let mark_theme = theme.clone();
+        move |_iced_theme| iced::widget::container::Style {
+            background: Some(iced::Background::Color(
+                mark_theme.ui_palette().accent_subtle,
+            )),
+            border: iced::Border {
+                color: mark_theme.ui_palette().border,
+                width: 1.0,
+                radius: mark_theme.radius(RadiusToken::Md).into(),
+            },
+            ..iced::widget::container::Style::default()
+        }
+    });
+
+    let brand = row![mark, ui_text::title(theme, APP_NAME)]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(iced::Alignment::Center);
+
+    let mode = dropdown(
+        theme,
+        CalculatorMode::all().to_vec(),
+        Some(state.mode),
+        Message::SetMode,
+    )
+    .width(Length::Fixed(150.0 * theme.scale));
+
+    let pin_supported = platform::always_on_top_supported();
+    let pin = icon_button(theme, Icon::Bookmark)
+        .variant(if state.config.general.always_on_top {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .tooltip(if pin_supported {
+            if state.config.general.always_on_top {
+                "Disable always on top"
+            } else {
+                "Keep the calculator above other windows"
+            }
+        } else {
+            "Always on top is unavailable on this platform"
+        })
+        .on_press_maybe(pin_supported.then_some(Message::AlwaysOnTopChanged(
+            !state.config.general.always_on_top,
+        )));
+
+    let history = icon_button(theme, Icon::History)
+        .variant(if state.history_open {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .tooltip("Toggle history (Ctrl+H)")
+        .on_press(Message::ToggleHistory);
+
+    let settings = icon_button(theme, Icon::Settings)
+        .variant(if state.settings_open {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .tooltip("Settings (Ctrl+,)")
+        .on_press(Message::OpenSettings);
+
+    toolbar(
+        theme,
+        row![
+            brand,
+            Space::new().width(Length::Fill),
+            mode,
+            pin,
+            history,
+            settings,
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(iced::Alignment::Center)
+        .width(Length::Fill),
+    )
+    .into()
 }
 
 pub fn title(_state: &AppState, _window: window::Id) -> String {
     APP_NAME.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::keyboard::key::{Code, Physical};
+
+    #[test]
+    fn shifted_physical_keys_become_symbols() {
+        let digit = |code| Physical::Code(code);
+        assert_eq!(
+            input_character(
+                &Key::Character("8".into()),
+                digit(Code::Digit8),
+                Modifiers::SHIFT
+            ),
+            Some('*')
+        );
+        assert_eq!(
+            input_character(
+                &Key::Character("9".into()),
+                digit(Code::Digit9),
+                Modifiers::SHIFT
+            ),
+            Some('(')
+        );
+        assert_eq!(
+            input_character(
+                &Key::Character("=".into()),
+                digit(Code::Equal),
+                Modifiers::SHIFT
+            ),
+            Some('+')
+        );
+    }
+
+    #[test]
+    fn already_shifted_logical_keys_are_unchanged() {
+        assert_eq!(
+            input_character(
+                &Key::Character("*".into()),
+                Physical::Code(Code::Digit8),
+                Modifiers::SHIFT
+            ),
+            Some('*')
+        );
+        assert_eq!(
+            input_character(
+                &Key::Character("a".into()),
+                Physical::Code(Code::KeyA),
+                Modifiers::NONE
+            ),
+            Some('a')
+        );
+    }
 }

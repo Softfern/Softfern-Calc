@@ -1,98 +1,121 @@
 //! Calculator page: standard, scientific, programmer and converter layouts.
 
-use iced::widget::{button, column, row, scrollable, text, text_input};
+use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
+use softfern_ui::components::text as ui_text;
+use softfern_ui::theme::{ControlSize, Space as Gap, TextRole, Theme};
+use softfern_ui::{ButtonVariant, Icon, button, dropdown, icon_button, styles, switch, text_input};
 
 use crate::app::{AppState, Message};
 use crate::calculator::{self, Base, BitWidth, Category};
 use crate::config::CalculatorMode;
-use crate::themes::{ButtonKind, text_input_style};
-use crate::ui::components::button::{icon_button, label_button, segmented};
 use crate::ui::components::display;
 use crate::ui::components::history;
-use crate::ui::components::icon::Icon;
 use crate::ui::components::keypad;
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
+    let theme = state.theme();
+
     let pane: Element<'_, Message> = match state.mode {
-        CalculatorMode::Standard => column![display::view(state), keypad::standard(state),]
-            .spacing(8)
-            .padding(crate::themes::pad(10, 14, 14, 14))
-            .height(Length::Fill)
-            .into(),
-        CalculatorMode::Scientific => column![
-            display::view(state),
-            scrollable(keypad::scientific(state)).height(Length::Fill),
-        ]
-        .spacing(8)
-        .padding(crate::themes::pad(10, 14, 14, 14))
-        .height(Length::Fill)
-        .into(),
-        CalculatorMode::Programmer => programmer(state),
-        CalculatorMode::Converter => converter(state),
+        CalculatorMode::Standard => standard(state, &theme),
+        CalculatorMode::Scientific => scientific(state, &theme),
+        CalculatorMode::Programmer => programmer(state, &theme),
+        CalculatorMode::Converter => converter(state, &theme),
     };
 
-    if state.history_open {
+    let content: Element<'_, Message> = if state.history_open {
         row![
-            iced::widget::container(pane)
-                .width(Length::Fill)
-                .height(Length::Fill),
+            container(pane).width(Length::Fill).height(Length::Fill),
             history::view(state),
         ]
-        .spacing(6)
-        .padding(crate::themes::pad(0, 0, 0, 4))
+        .spacing(theme.space(Gap::Md))
+        .padding(theme.space(Gap::Md))
         .height(Length::Fill)
         .into()
     } else {
         pane
-    }
+    };
+
+    softfern_ui::page(&theme, content).into()
 }
 
-fn programmer(state: &AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let size = state.config.appearance.font_size;
+fn standard<'a>(state: &'a AppState, theme: &Theme) -> Element<'a, Message> {
+    let body = column![
+        display::view(state),
+        keypad::standard(state),
+        shortcut_hint(theme),
+    ]
+    .spacing(theme.space(Gap::Md))
+    .width(Length::Fill);
 
-    let bases = segmented(
-        Base::all()
-            .iter()
-            .map(|base| (*base, base.label(), Message::BaseChanged(*base))),
-        state.programmer.base,
-        palette,
-    );
-    let widths = segmented(
-        BitWidth::all()
-            .iter()
-            .map(|width| (*width, width.label(), Message::BitWidthChanged(*width))),
-        state.programmer.width,
-        palette,
-    );
+    centered_scroll(theme, body, 600.0)
+}
+
+fn scientific<'a>(state: &'a AppState, theme: &Theme) -> Element<'a, Message> {
+    let body = column![
+        display::view(state),
+        keypad::scientific(state),
+        shortcut_hint(theme),
+    ]
+    .spacing(theme.space(Gap::Md))
+    .width(Length::Fill);
+
+    centered_scroll(theme, body, 760.0)
+}
+
+fn programmer<'a>(state: &'a AppState, theme: &Theme) -> Element<'a, Message> {
+    let palette = theme.ui_palette();
+    let bases = dropdown(
+        theme,
+        Base::all().to_vec(),
+        Some(state.programmer.base),
+        Message::BaseChanged,
+    )
+    .width(Length::Fixed(150.0 * theme.scale));
+
+    let widths = dropdown(
+        theme,
+        BitWidth::all().to_vec(),
+        Some(state.programmer.width),
+        Message::BitWidthChanged,
+    )
+    .width(Length::Fixed(150.0 * theme.scale));
+
+    let signed = switch(
+        theme,
+        state.programmer.signed,
+        if state.programmer.signed {
+            "Signed"
+        } else {
+            "Unsigned"
+        },
+    )
+    .on_toggle(|_| Message::SignedToggled);
 
     let controls = column![
         row![
-            text("Base").size(12).color(palette.muted),
+            ui_text::label(theme, "Base"),
             bases,
-            label_button(
-                if state.programmer.signed {
-                    "Signed"
-                } else {
-                    "Unsigned"
-                },
-                None,
-                palette,
-                ButtonKind::Active,
-                Some(Message::SignedToggled),
-            ),
+            Space::new().width(Length::Fill),
+            signed,
         ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-        row![text("Word").size(12).color(palette.muted), widths,]
-            .spacing(6)
-            .align_y(Alignment::Center),
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+        row![
+            ui_text::label(theme, "Word size"),
+            widths,
+            Space::new().width(Length::Fill),
+            ui_text::caption(theme, "Fixed-width arithmetic wraps at the selected size."),
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
     ]
-    .spacing(6)
-    .padding(crate::themes::pad(2, 14, 0, 14));
+    .spacing(theme.space(Gap::Sm))
+    .width(Length::Fill);
 
-    let mut readouts = column![].spacing(2).padding([6, 14]);
+    let mut readouts = column![].spacing(theme.space(Gap::Xs)).width(Length::Fill);
     if let Some(bits) = state.bits() {
         for base in Base::all() {
             let value = calculator::programmer::format_value(
@@ -102,153 +125,186 @@ fn programmer(state: &AppState) -> Element<'_, Message> {
                 state.programmer.signed,
                 true,
             );
-            let label = row![
-                text(base.label()).size(11).color(palette.muted),
-                text(value).size(f32::from(size)).color(palette.text),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center);
+            let selected = *base == state.programmer.base;
             readouts = readouts.push(
-                button(label)
-                    .on_press(Message::BaseChanged(*base))
+                button(theme, format!("{}   {value}", base.label()))
+                    .variant(if selected {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Small)
                     .width(Length::Fill)
-                    .padding([4, 8])
-                    .style(move |_theme, status| {
-                        crate::themes::button_style(
-                            palette,
-                            if *base == state.programmer.base {
-                                ButtonKind::Active
-                            } else {
-                                ButtonKind::Ghost
-                            },
-                            status,
-                            5.0,
-                        )
-                    }),
+                    .on_press(Message::BaseChanged(*base)),
             );
         }
+    } else {
+        readouts = readouts.push(
+            ui_text::caption(theme, "Enter a value to see it in every base.")
+                .color(palette.text_secondary),
+        );
     }
 
-    column![
+    let body = column![
         display::view(state),
-        scrollable(column![controls, readouts, keypad::programmer(state)].spacing(6))
-            .height(Length::Fill),
+        controls,
+        readouts,
+        keypad::programmer(state),
+        shortcut_hint(theme),
     ]
-    .spacing(6)
-    .padding(crate::themes::pad(10, 14, 14, 14))
+    .spacing(theme.space(Gap::Lg))
+    .width(Length::Fill);
+
+    centered_scroll(theme, body, 820.0)
+}
+
+fn converter<'a>(state: &'a AppState, theme: &Theme) -> Element<'a, Message> {
+    let palette = theme.ui_palette();
+    let settings = &state.config.calculator;
+    let category = state.converter.category;
+    let available = calculator::units(category).to_vec();
+
+    let category_picker = dropdown(
+        theme,
+        Category::all().to_vec(),
+        Some(category),
+        Message::ConverterCategoryChanged,
+    )
+    .width(Length::Fill);
+
+    let from_picker = dropdown(
+        theme,
+        available.clone(),
+        state.converter.from_unit().copied(),
+        Message::ConverterFromChanged,
+    )
+    .width(Length::Fill);
+
+    let to_picker = dropdown(
+        theme,
+        available,
+        state.converter.to_unit().copied(),
+        Message::ConverterToChanged,
+    )
+    .width(Length::Fill);
+
+    let value = text_input(theme, "Value", &state.converter.value)
+        .on_input(Message::ConverterValueChanged)
+        .width(Length::Fill);
+
+    let from_symbol = state
+        .converter
+        .from_unit()
+        .map(|unit| unit.symbol)
+        .unwrap_or("-");
+    let to_symbol = state
+        .converter
+        .to_unit()
+        .map(|unit| unit.symbol)
+        .unwrap_or("-");
+    let converted = state.converter_result();
+    let invalid = converted == "—";
+    let result_size = theme.font_size(TextRole::Display) * 1.15;
+
+    let swap = icon_button(theme, Icon::Sort)
+        .tooltip("Swap units")
+        .on_press(Message::ConverterSwap);
+
+    let fields = row![
+        column![ui_text::label(theme, "From"), from_picker,]
+            .spacing(theme.space(Gap::Xs))
+            .width(Length::FillPortion(1)),
+        swap,
+        column![ui_text::label(theme, "To"), to_picker,]
+            .spacing(theme.space(Gap::Xs))
+            .width(Length::FillPortion(1)),
+    ]
+    .spacing(theme.space(Gap::Sm))
+    .align_y(Alignment::End)
+    .width(Length::Fill);
+
+    let result_theme = theme.clone();
+    let result = container(
+        column![
+            ui_text::caption(theme, format!("{from_symbol} → {to_symbol}")),
+            text(converted.clone())
+                .size(result_size)
+                .font(theme.font(TextRole::Display))
+                .color(if invalid {
+                    palette.danger
+                } else {
+                    palette.text
+                })
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Right),
+            ui_text::caption(
+                theme,
+                if invalid {
+                    "Enter a valid number to convert."
+                } else {
+                    "Offline conversion using locally compiled unit data."
+                },
+            ),
+        ]
+        .spacing(theme.space(Gap::Xs))
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding(theme.space(Gap::Xl))
+    .style(move |_iced_theme| styles::card(&result_theme));
+
+    let body = column![
+        ui_text::title(theme, "Unit converter"),
+        ui_text::body(
+            theme,
+            "Convert between units without sending data anywhere.",
+        )
+        .color(palette.text_secondary),
+        column![ui_text::label(theme, "Category"), category_picker,].spacing(theme.space(Gap::Xs)),
+        fields,
+        column![ui_text::label(theme, "Value"), value,].spacing(theme.space(Gap::Xs)),
+        result,
+        ui_text::caption(
+            theme,
+            format!(
+                "Precision: {} decimal places · Angle mode: {} · Decimal separator: '{}'",
+                settings.precision,
+                settings.angle.label(),
+                settings.decimal_separator_char(),
+            ),
+        ),
+    ]
+    .spacing(theme.space(Gap::Lg))
+    .width(Length::Fill);
+
+    centered_scroll(theme, body, 640.0)
+}
+
+/// Centers a max-width calculator pane inside the scrollable page area.
+fn centered_scroll<'a>(
+    theme: &Theme,
+    body: impl Into<Element<'a, Message>>,
+    max_width: f32,
+) -> Element<'a, Message> {
+    let pane = container(body)
+        .width(Length::Fill)
+        .max_width(max_width * theme.scale);
+
+    scrollable(
+        container(pane)
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .padding(theme.space(Gap::Lg)),
+    )
     .height(Length::Fill)
+    .width(Length::Fill)
     .into()
 }
 
-fn converter(state: &AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let size = state.config.appearance.font_size;
-    let config = &state.config.calculator;
-
-    let mut category_buttons = row![].spacing(3);
-    for category in Category::all() {
-        category_buttons = category_buttons.push(label_button(
-            category.label(),
-            None,
-            palette,
-            if *category == state.converter.category {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            Some(Message::ConverterCategoryChanged(*category)),
-        ));
-    }
-
-    let from = state.converter.from_unit();
-    let to = state.converter.to_unit();
-    let from_label = from.map(|unit| unit.symbol).unwrap_or("-");
-    let to_label = to.map(|unit| unit.symbol).unwrap_or("-");
-
-    let value_input = text_input("Value", &state.converter.value)
-        .on_input(Message::ConverterValueChanged)
-        .padding(if palette.compact { 8 } else { 10 })
-        .size(f32::from(size) + 2.0)
-        .style(move |_theme, status: iced::widget::text_input::Status| {
-            text_input_style(
-                palette,
-                matches!(status, iced::widget::text_input::Status::Focused { .. }),
-            )
-        });
-
-    let converted = state.converter_result();
-    let invalid = converted == "—";
-    let result = text(converted.clone())
-        .size(f32::from(size) * 2.4)
-        .color(if invalid {
-            palette.danger
-        } else {
-            palette.text
-        });
-
-    column![
-        text("Unit converter").size(13).color(palette.muted),
-        scrollable(category_buttons).width(Length::Fill),
-        row![
-            column![
-                text("From").size(11).color(palette.muted),
-                label_button(
-                    from_label,
-                    None,
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::ConverterUnitCycled(true)),
-                ),
-            ]
-            .spacing(4)
-            .width(Length::FillPortion(1)),
-            icon_button(
-                Icon::Exchange,
-                "Swap units",
-                16,
-                palette,
-                ButtonKind::Ghost,
-                Some(Message::ConverterSwap),
-            ),
-            column![
-                text("To").size(11).color(palette.muted),
-                label_button(
-                    to_label,
-                    None,
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::ConverterUnitCycled(false)),
-                ),
-            ]
-            .spacing(4)
-            .width(Length::FillPortion(1)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::End),
-        text("Value").size(11).color(palette.muted),
-        value_input,
-        iced::widget::container(row![
-            iced::widget::Space::new().width(Length::Fill),
-            column![
-                result,
-                text("Offline conversion").size(11).color(palette.muted)
-            ]
-            .align_x(iced::alignment::Horizontal::Right),
-        ])
-        .padding([18, 12])
-        .width(Length::Fill)
-        .style(move |_theme| crate::themes::surface_style(palette, 8.0)),
-        text(format!(
-            "Precision: {} decimal places · Angle mode: {} · Decimal separator: '{}'",
-            config.precision,
-            config.angle.label(),
-            config.decimal_separator_char(),
-        ))
-        .size(11)
-        .color(palette.muted),
-    ]
-    .spacing(10)
-    .padding([14, 18])
-    .height(Length::Fill)
+fn shortcut_hint(theme: &Theme) -> Element<'static, Message> {
+    ui_text::caption(
+        theme,
+        "Enter evaluates · Ctrl+H history · Ctrl+, settings · Ctrl+1–4 modes",
+    )
     .into()
 }

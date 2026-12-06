@@ -60,6 +60,12 @@ pub enum RoundingMode {
     Up,
 }
 
+impl fmt::Display for RoundingMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
 impl RoundingMode {
     pub const fn label(self) -> &'static str {
         match self {

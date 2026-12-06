@@ -8,18 +8,36 @@ pub mod calculator;
 pub mod config;
 pub mod history;
 pub mod platform;
-pub mod themes;
 pub mod ui;
 pub mod utils;
 
 use std::fmt;
 use std::path::PathBuf;
 
+use softfern_core::AppMetadata;
+
 pub const APP_NAME: &str = "Softfern Calc";
 pub const APP_ORGANIZATION: &str = "Softfern";
 pub const APP_SLOGAN: &str = "Simple software for everyone.";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_IDENTIFIER: &str = "dev.softfern.softfern-calc";
 pub const REPOSITORY_URL: &str = "https://github.com/Softfern/Softfern-Calc";
+
+/// Application identity shared with the Softfern About page and packaging.
+pub fn metadata() -> AppMetadata {
+    AppMetadata::new(
+        APP_NAME,
+        APP_VERSION,
+        APP_IDENTIFIER,
+        APP_ORGANIZATION,
+    )
+    .with_description(
+        "A fast, private, open-source native calculator. Powered by Softfern Core and Hugeicons.",
+    )
+    .with_repository(REPOSITORY_URL)
+    .with_license("MIT")
+    .with_copyright("Copyright 2026 Softfern contributors")
+}
 
 pub type Result<T> = std::result::Result<T, SoftfernError>;
 
@@ -27,6 +45,7 @@ pub type Result<T> = std::result::Result<T, SoftfernError>;
 pub enum SoftfernError {
     Io(std::io::Error),
     Json(serde_json::Error),
+    Config(String),
     Platform(String),
     InvalidInput(String),
 }
@@ -36,6 +55,7 @@ impl fmt::Display for SoftfernError {
         match self {
             Self::Io(error) => write!(f, "File system error: {error}"),
             Self::Json(error) => write!(f, "Invalid JSON: {error}"),
+            Self::Config(message) => write!(f, "Settings error: {message}"),
             Self::Platform(message) => write!(f, "Platform feature unavailable: {message}"),
             Self::InvalidInput(message) => write!(f, "Invalid input: {message}"),
         }

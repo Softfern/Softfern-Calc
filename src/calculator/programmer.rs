@@ -3,6 +3,8 @@
 //! Values are masked to the selected word size. Fixed-width overflow wraps,
 //! matching the behaviour users expect from programmer calculators.
 
+use std::fmt;
+
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 
@@ -17,6 +19,12 @@ pub enum Base {
     #[default]
     Decimal,
     Hexadecimal,
+}
+
+impl fmt::Display for Base {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
 }
 
 impl Base {
@@ -69,6 +77,12 @@ pub enum BitWidth {
     Bits32,
     #[default]
     Bits64,
+}
+
+impl fmt::Display for BitWidth {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
 }
 
 impl BitWidth {

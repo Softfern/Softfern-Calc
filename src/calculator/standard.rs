@@ -1,5 +1,7 @@
 //! Standard calculator helpers: display formatting and single-value operations.
 
+use std::fmt;
+
 use rust_decimal::prelude::*;
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -12,6 +14,12 @@ pub enum ScientificNotation {
     Auto,
     Always,
     Never,
+}
+
+impl fmt::Display for ScientificNotation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
 }
 
 impl ScientificNotation {

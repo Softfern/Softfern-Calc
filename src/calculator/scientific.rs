@@ -5,6 +5,8 @@
 //! about 15 significant decimal digits are available for these functions,
 //! while basic arithmetic keeps the full 28-digit `Decimal` precision.
 
+use std::fmt;
+
 use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
 
@@ -15,6 +17,12 @@ pub enum AngleMode {
     #[default]
     Degrees,
     Radians,
+}
+
+impl fmt::Display for AngleMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
 }
 
 impl AngleMode {

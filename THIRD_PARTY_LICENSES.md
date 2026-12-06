@@ -6,6 +6,10 @@ in `Cargo.lock`.
 
 | Crate | License | Purpose |
 |---|---|---|
+| `softfern-core` 0.1.0 | MIT | Shared metadata, types and About page |
+| `softfern-ui` 0.1.0 | MIT | Shared theme and interface components |
+| `softfern-icons` 0.1.0 | MIT | Application icons |
+| `softfern-config` 0.1.0 | MIT | Typed JSON configuration |
 | `iced` 0.14 | MIT | Native graphical interface |
 | `iced_winit` 0.14 | MIT | Native window integration |
 | `rust_decimal` 1.x | MIT | Precise decimal arithmetic |
@@ -21,14 +25,23 @@ in `Cargo.lock`.
 | `tempfile` 3.x | MIT OR Apache-2.0 | Tests only |
 
 Transitive dependencies are resolved by Cargo and remain under their own
-licenses.
+licenses. They include the Iced rendering, windowing and text stack, `wgpu`,
+`winit`, `cosmic-text`, `serde`, and platform integration crates.
 
 ## Icons
 
-All bundled SVGs in `assets/icons/hugeicons/` come from the free Hugeicons
-Stroke Rounded collection and are redistributed under the MIT License. The
-license notice is included in `assets/icons/hugeicons/LICENSE.md`. Hugeicons is
-a trademark of Hugeicons. No Hugeicons Pro assets are used.
+The application uses the `softfern-icons` 0.1.0 crate. The Softfern icon set is
+built on the free Hugeicons Stroke Rounded collection and is redistributed
+under the MIT License. No Hugeicons Pro assets are used. Hugeicons is a
+trademark of Hugeicons.
+
+The local SVG copies that were bundled with earlier internal builds have been
+removed; all icons now come from the published crate.
+
+## Fonts
+
+Softfern Calc uses the default fonts supplied by Iced and the operating
+system. No proprietary font files are bundled.
 
 ## Application license
 

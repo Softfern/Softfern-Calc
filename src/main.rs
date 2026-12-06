@@ -51,8 +51,10 @@ impl Program for SoftfernProgram {
         Some(state.iced_theme())
     }
 
-    fn scale_factor(&self, state: &Self::State, _window: iced::window::Id) -> f32 {
-        state.config.appearance.ui_scale
+    fn scale_factor(&self, _state: &Self::State, _window: iced::window::Id) -> f32 {
+        // Softfern UI applies interface scaling to typography, spacing and
+        // controls. Scaling the whole window as well would double-apply it.
+        1.0
     }
 
     fn subscription(&self, state: &Self::State) -> iced::Subscription<Self::Message> {

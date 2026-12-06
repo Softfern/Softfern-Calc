@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Softfern Calc
+GenericName=Calculator
+Comment=Simple software for everyone.
+Exec=softfern-calc
+Icon=softfern-calc
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;math;converter;
+StartupNotify=true
+StartupWMClass=softfern-calc

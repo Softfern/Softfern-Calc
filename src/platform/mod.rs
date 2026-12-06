@@ -75,7 +75,7 @@ fn open_path(_target: &str) -> Result<()> {
 pub fn app_icon(size: u32) -> Vec<u8> {
     let size = size.clamp(16, 128);
     let mut pixels = vec![0_u8; (size * size * 4) as usize];
-    let accent = (63_u8, 125_u8, 90_u8);
+    let accent = (47_u8, 112_u8, 68_u8);
 
     for y in 0..size {
         for x in 0..size {

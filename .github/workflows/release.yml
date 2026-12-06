@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,67 +14,151 @@ env:
 
 jobs:
   packages:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            target: windows-x86_64
             rust-target: x86_64-pc-windows-msvc
-          - os: ubuntu-latest
-            target: linux-x86_64
+            asset: windows-x86_64
+          - os: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            target: macos-x86_64
+            asset: linux-x86_64
+          - os: macos-14
+            rust-target: aarch64-apple-darwin
+            asset: macos-aarch64
+          - os: macos-14
             rust-target: x86_64-apple-darwin
+            asset: macos-x86_64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: release-${{ matrix.asset }}
 
-      - name: Add target
-        run: rustup target add ${{ matrix.rust-target }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxkbcommon-x11-dev \
+            libxcb-randr0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-shape0-dev \
+            libxcb-xkb-dev \
+            libxcb-icccm4-dev \
+            libxcb-keysyms1-dev \
+            libxcb-render-util0-dev \
+            libxcb-util-dev
+
       - name: Test
-        run: cargo test --all-features
+        if: runner.os != 'macOS' || matrix.rust-target == 'aarch64-apple-darwin'
+        run: cargo test --all-features --target ${{ matrix.rust-target }}
+
       - name: Build
         run: cargo build --release --target ${{ matrix.rust-target }}
 
-      - name: Package for Windows
+      - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = "softfern-calc-${{ matrix.target }}"
+          $name = "softfern-calc-${{ matrix.asset }}"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force -Path "dist/$name", artifacts | Out-Null
           Copy-Item "target/${{ matrix.rust-target }}/release/softfern-calc.exe" "dist/$name/"
-          Copy-Item "README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md" "dist/$name/"
-          $archive = "artifacts/$name.zip"
-          Compress-Archive -Path "dist/$name/*" -DestinationPath $archive
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $name.zip" | Out-File "$archive.sha256" -Encoding ascii
+          Copy-Item README.md, LICENSE, CHANGELOG.md, THIRD_PARTY_LICENSES.md "dist/$name/"
+          Compress-Archive -Path "dist/$name/*" -DestinationPath "artifacts/$name.zip"
+          Copy-Item "target/${{ matrix.rust-target }}/release/softfern-calc.exe" "artifacts/$name.exe"
 
-      - name: Package for Linux and macOS
-        if: runner.os != 'Windows'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=$version" "packaging/windows/softfern-calc.iss"
+
+          $files = Get-ChildItem artifacts -File
+          foreach ($file in $files) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)" | Out-File "$($file.FullName).sha256" -Encoding ascii
+          }
+
+      - name: Package Linux
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          name="softfern-calc-${{ matrix.target }}"
+          set -euo pipefail
+          name="softfern-calc-${{ matrix.asset }}"
           mkdir -p "dist/$name" artifacts
           cp "target/${{ matrix.rust-target }}/release/softfern-calc" "dist/$name/"
           cp README.md LICENSE CHANGELOG.md THIRD_PARTY_LICENSES.md "dist/$name/"
-          archive="artifacts/$name.tar.gz"
-          tar -czf "$archive" -C dist "$name"
-          sha256sum "$archive" | sed "s|artifacts/||" > "$archive.sha256"
+          tar -czf "artifacts/$name.tar.gz" -C dist "$name"
+
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications \
+            AppDir/usr/share/icons/hicolor/scalable/apps
+          cp "target/${{ matrix.rust-target }}/release/softfern-calc" AppDir/usr/bin/
+          cp packaging/linux/softfern-calc.desktop AppDir/usr/share/applications/
+          cp packaging/linux/softfern-calc.desktop AppDir/softfern-calc.desktop
+          cp assets/logo/softfern-calc.svg AppDir/usr/share/icons/hicolor/scalable/apps/softfern-calc.svg
+          cp assets/logo/softfern-calc.svg AppDir/softfern-calc.svg
+
+          wget -q -O linuxdeploy.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy.AppImage \
+            --appdir AppDir \
+            --desktop-file AppDir/softfern-calc.desktop \
+            --icon-file AppDir/softfern-calc.svg \
+            --output appimage
+          appimage="$(find . -maxdepth 1 -type f -name '*.AppImage' \
+            ! -name 'linuxdeploy.AppImage' -print -quit)"
+          if [ -z "$appimage" ]; then
+            echo "linuxdeploy did not produce an AppImage" >&2
+            exit 1
+          fi
+          mv "$appimage" "artifacts/$name.AppImage"
+
+          for file in artifacts/*; do
+            sha256sum "$file" | sed "s|artifacts/||" > "$file.sha256"
+          done
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="softfern-calc-${{ matrix.asset }}"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          app="dist/Softfern Calc.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" artifacts
+          cp "target/${{ matrix.rust-target }}/release/softfern-calc" "$app/Contents/MacOS/softfern-calc"
+          cp assets/logo/softfern-calc.svg "$app/Contents/Resources/softfern-calc.svg"
+          sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          chmod +x "$app/Contents/MacOS/softfern-calc"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "artifacts/$name.zip"
+          tar -czf "artifacts/$name.tar.gz" -C dist "Softfern Calc.app"
+
+          for file in artifacts/*; do
+            shasum -a 256 "$file" | sed "s|artifacts/||" > "$file.sha256"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: package-${{ matrix.target }}
+          name: package-${{ matrix.asset }}
           path: artifacts/*
 
   publish:
     name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
     needs: packages
     runs-on: ubuntu-latest
     steps:
@@ -82,7 +167,19 @@ jobs:
           pattern: package-*
           path: artifacts
           merge-multiple: true
+
+      - name: Create combined checksums
+        shell: bash
+        run: |
+          cd artifacts
+          find . -maxdepth 1 -type f \
+            ! -name '*.sha256' \
+            ! -name 'SHA256SUMS.txt' \
+            -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
           generate_release_notes: true
+          fail_on_unmatched_files: true

@@ -1,13 +1,19 @@
-//! Persisted settings. A damaged file is preserved and defaults are used, so
-//! an invalid configuration can never prevent the calculator from starting.
+//! Persisted settings.
+//!
+//! Settings are written through [`softfern_config::ConfigManager`], which
+//! validates the document, writes atomically and preserves a damaged file
+//! instead of discarding user data. The established `softfern-calc/config.json`
+//! location is kept so existing installations keep their preferences.
 
+use std::fmt;
 use std::path::Path;
 
 use iced::Color;
 use serde::{Deserialize, Serialize};
+use softfern_config::{ConfigFormat, ConfigManager, ConfigSchema};
 
 use crate::calculator::{AngleMode, RoundingMode, ScientificNotation};
-use crate::{Result, config_path, data_dir};
+use crate::{Result, SoftfernError, config_path, data_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
@@ -28,6 +34,12 @@ impl ThemeMode {
 
     pub const fn all() -> &'static [Self] {
         &[Self::Light, Self::Dark, Self::System]
+    }
+}
+
+impl fmt::Display for ThemeMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
     }
 }
 
@@ -60,6 +72,12 @@ impl CalculatorMode {
     }
 }
 
+impl fmt::Display for CalculatorMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
@@ -76,12 +94,38 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
-            accent: "#3F7D5A".to_owned(),
+            accent: "#2F7044".to_owned(),
             font_size: 15,
             ui_scale: 1.0,
             compact: false,
             button_spacing: 6,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessibilitySettings {
+    pub reduced_motion: bool,
+    pub high_contrast: bool,
+    pub large_text: bool,
+    pub focus_visible: bool,
+}
+
+impl Default for AccessibilitySettings {
+    fn default() -> Self {
+        Self {
+            reduced_motion: false,
+            high_contrast: false,
+            large_text: false,
+            focus_visible: true,
+        }
+    }
+}
+
+impl AccessibilitySettings {
+    pub const fn normalized(self) -> Self {
+        self
     }
 }
 
@@ -154,8 +198,15 @@ impl Default for GeneralSettings {
 #[serde(default)]
 pub struct Config {
     pub appearance: Appearance,
+    pub accessibility: AccessibilitySettings,
     pub calculator: CalculatorSettings,
     pub general: GeneralSettings,
+}
+
+impl ConfigSchema for Config {
+    // Version 0 keeps the existing, unversioned JSON schema readable. Adding
+    // fields is handled by `#[serde(default)]`, so old files migrate in place.
+    const CURRENT_VERSION: u64 = 0;
 }
 
 impl Config {
@@ -170,30 +221,18 @@ impl Config {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(contents) => match serde_json::from_str::<Self>(&contents) {
-                Ok(mut config) => {
-                    config.sanitize();
-                    config
+        let manager = Self::manager_at(path);
+        match manager.load() {
+            Ok(loaded) => {
+                if let Some(error) = &loaded.recovered_error {
+                    tracing::warn!("Recovered settings after an invalid file: {error}");
                 }
-                Err(error) => {
-                    tracing::warn!("Invalid settings file: {error}");
-                    let backup = path.with_extension("invalid.json");
-                    if let Err(copy_error) = std::fs::write(&backup, &contents) {
-                        tracing::warn!("Could not preserve invalid settings: {copy_error}");
-                    }
-                    Self::default()
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let config = Self::default();
-                if let Err(save_error) = config.save_to(path) {
-                    tracing::warn!("Could not write default settings: {save_error}");
-                }
+                let mut config = loaded.config;
+                config.sanitize();
                 config
             }
             Err(error) => {
-                tracing::warn!("Could not read settings: {error}");
+                tracing::warn!("Could not load settings: {error}");
                 Self::default()
             }
         }
@@ -203,26 +242,22 @@ impl Config {
         self.save_to(&config_path()?)
     }
 
-    /// Writes through a temporary file so an interrupted save cannot corrupt
-    /// the previous configuration.
+    /// Writes through Softfern Config so an interrupted save cannot corrupt the
+    /// previous configuration.
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(self)?;
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, json)?;
-        std::fs::rename(&temporary, path)?;
-        Ok(())
+        Self::manager_at(path)
+            .save(self)
+            .map_err(|error| SoftfernError::Config(error.to_string()))
     }
 
     pub fn sanitize(&mut self) {
         if !is_hex_color(&self.appearance.accent) {
-            self.appearance.accent = "#3F7D5A".to_owned();
+            self.appearance.accent = Appearance::default().accent;
         }
         self.appearance.font_size = self.appearance.font_size.clamp(11, 26);
         self.appearance.ui_scale = self.appearance.ui_scale.clamp(0.8, 2.0);
         self.appearance.button_spacing = self.appearance.button_spacing.clamp(2, 14);
+        self.accessibility = self.accessibility.normalized();
         self.calculator.precision = self.calculator.precision.clamp(0, 28);
         let separator = self
             .calculator
@@ -233,6 +268,10 @@ impl Config {
         self.calculator.decimal_separator = (if separator == ',' { "," } else { "." }).to_owned();
         self.general.window_width = self.general.window_width.clamp(600.0, 4000.0);
         self.general.window_height = self.general.window_height.clamp(420.0, 3000.0);
+    }
+
+    fn manager_at(path: &Path) -> ConfigManager<Self> {
+        ConfigManager::new(path.to_path_buf(), ConfigFormat::Json, Self::default())
     }
 }
 
@@ -246,7 +285,7 @@ pub fn is_hex_color(value: &str) -> bool {
 
 /// Parses `#RGB` and `#RRGGBB`; invalid input falls back to fern green.
 pub fn parse_color(value: &str) -> Color {
-    let fallback = Color::from_rgb(63.0 / 255.0, 125.0 / 255.0, 90.0 / 255.0);
+    let fallback = Color::from_rgb(47.0 / 255.0, 112.0 / 255.0, 68.0 / 255.0);
     let Some(hex) = value.strip_prefix('#') else {
         return fallback;
     };
@@ -293,9 +332,9 @@ mod tests {
 
     #[test]
     fn color_parsing() {
-        let green = parse_color("#3F7D5A");
-        assert!((green.r - 63.0 / 255.0).abs() < 1e-6);
-        assert_eq!(parse_color("nonsense"), parse_color("#3F7D5A"));
+        let green = parse_color("#2F7044");
+        assert!((green.r - 47.0 / 255.0).abs() < 1e-6);
+        assert_eq!(parse_color("nonsense"), parse_color("#2F7044"));
         assert_eq!(parse_color("#fff"), Color::WHITE);
         assert!(is_hex_color("#ABCDEF"));
         assert!(!is_hex_color("ABCDEF"));
@@ -309,17 +348,25 @@ mod tests {
         config.appearance.theme = ThemeMode::Dark;
         config.calculator.precision = 6;
         config.general.always_on_top = true;
+        config.accessibility.high_contrast = true;
         config.save_to(&path).unwrap();
 
         let loaded = Config::load_from(&path);
         assert_eq!(loaded.appearance.theme, ThemeMode::Dark);
         assert_eq!(loaded.calculator.precision, 6);
         assert!(loaded.general.always_on_top);
+        assert!(loaded.accessibility.high_contrast);
 
         std::fs::write(&path, "{ invalid json").unwrap();
         let repaired = Config::load_from(&path);
         assert_eq!(repaired, Config::default());
-        assert!(path.with_extension("invalid.json").exists());
+        let backups: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1, "invalid settings must be preserved");
     }
 
     #[test]

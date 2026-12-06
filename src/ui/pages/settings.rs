@@ -1,21 +1,26 @@
-//! Dedicated settings page with appearance, calculator, general and about tabs.
+//! Settings and About, composed from the shared Softfern UI components.
 
-use iced::widget::{Space, button, checkbox, column, row, scrollable, slider, text, text_input};
+use iced::widget::{Space, column, container, row, slider};
 use iced::{Alignment, Element, Length};
+use softfern_core::about_info;
+use softfern_ui::components::text as ui_text;
+use softfern_ui::theme::{ControlSize, Space as Gap, Theme};
+use softfern_ui::{
+    ButtonVariant, Icon, about_page, button, dropdown, icon_button, setting_row, settings_page,
+    settings_section, switch, text_input,
+};
 
 use crate::app::{Message, SettingsTab};
 use crate::calculator::{AngleMode, RoundingMode, ScientificNotation};
 use crate::config::{CalculatorMode, ThemeMode};
-use crate::themes::{ButtonKind, ButtonKind as Kind, text_input_style};
-use crate::ui::components::button::{icon_button, label_button, segmented};
-use crate::ui::components::icon::{self, Icon};
-use crate::{APP_NAME, APP_SLOGAN, APP_VERSION, REPOSITORY_URL};
+use crate::ui::components::controls::segmented;
+use crate::ui::theme as app_theme;
 
 pub fn view(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let size = state.config.appearance.font_size;
+    let theme = state.theme();
 
     let tabs = segmented(
+        &theme,
         [
             (
                 SettingsTab::Appearance,
@@ -39,407 +44,504 @@ pub fn view(state: &crate::app::AppState) -> Element<'_, Message> {
             ),
         ],
         state.settings_tab,
-        palette,
     );
 
-    let header = row![
-        icon_button(
-            Icon::ChevronLeft,
-            "Back to calculator",
-            15,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::CloseSettings),
-        ),
-        text("Settings").size(f32::from(size) + 5.0),
-        Space::new().width(Length::Fill),
-        tabs,
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
-    .padding([12, 16]);
+    let header = softfern_ui::toolbar(
+        &theme,
+        row![
+            icon_button(&theme, Icon::ChevronLeft)
+                .tooltip("Back to calculator (Esc)")
+                .on_press(Message::CloseSettings),
+            ui_text::title(&theme, "Settings"),
+            Space::new().width(Length::Fill),
+            tabs,
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    );
 
-    let content = match state.settings_tab {
-        SettingsTab::Appearance => appearance(state),
-        SettingsTab::Calculator => calculator(state),
-        SettingsTab::General => general(state),
-        SettingsTab::About => about(state),
+    let content: Element<'_, Message> = match state.settings_tab {
+        SettingsTab::Appearance => settings_page(
+            &theme,
+            "Appearance",
+            "Choose how Softfern Calc looks and feels.",
+            appearance(state, &theme),
+        ),
+        SettingsTab::Calculator => settings_page(
+            &theme,
+            "Calculator",
+            "Set defaults for numbers, angles and startup behavior.",
+            calculator(state, &theme),
+        ),
+        SettingsTab::General => settings_page(
+            &theme,
+            "General",
+            "Control window behavior, local history and startup.",
+            general(state, &theme),
+        ),
+        SettingsTab::About => about(&theme),
     };
 
-    column![
-        header,
-        scrollable(
-            iced::widget::container(content)
-                .width(Length::Fill)
-                .padding(crate::themes::pad(4, 16, 24, 16))
-        )
+    column![header, content]
         .height(Length::Fill)
-        .width(Length::Fill),
-    ]
-    .height(Length::Fill)
-    .into()
+        .width(Length::Fill)
+        .into()
 }
 
-fn section<'a>(
-    palette: crate::themes::AppPalette,
-    title: &'static str,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    column![
-        text(title).size(13).color(palette.accent_text),
-        content.into(),
-    ]
-    .spacing(8)
-    .padding(crate::themes::pad(10, 0, 6, 0))
-    .width(Length::Fill)
-    .into()
-}
-
-fn setting_row<'a>(
-    label: &'static str,
-    control: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    row![
-        text(label).size(13),
-        Space::new().width(Length::Fill),
-        control.into(),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .into()
-}
-
-fn check<'a>(
-    label: &'static str,
-    value: bool,
-    on_toggle: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
-    checkbox(value).label(label).on_toggle(on_toggle).into()
-}
-
-fn appearance(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
+fn appearance<'a>(state: &'a crate::app::AppState, theme: &Theme) -> Element<'a, Message> {
+    let palette = theme.ui_palette();
     let appearance = &state.config.appearance;
 
-    let themes = segmented(
+    let modes = segmented(
+        theme,
         ThemeMode::all()
             .iter()
             .map(|mode| (*mode, mode.label(), Message::ThemeChanged(*mode))),
         appearance.theme,
-        palette,
     );
 
-    let preset_colors = [
-        ("#3F7D5A", "Fern"),
+    let presets = [
+        ("#2F7044", "Fern"),
         ("#3E6E9E", "Blue"),
         ("#A66B32", "Amber"),
         ("#76559B", "Violet"),
         ("#5A6660", "Slate"),
     ];
-    let mut swatches = row![].spacing(6).align_y(Alignment::Center);
-    for (hex, name) in preset_colors {
-        swatches = swatches.push(
-            button(text(name).size(12))
-                .on_press(Message::AccentChanged(hex.to_owned()))
-                .padding([5, 9])
-                .style(move |_theme, status| {
-                    crate::themes::button_style(
-                        palette,
-                        if appearance.accent.eq_ignore_ascii_case(hex) {
-                            Kind::Active
-                        } else {
-                            Kind::Ghost
-                        },
-                        status,
-                        6.0,
-                    )
-                }),
-        );
-    }
+    let preset = |hex: &str, name: &str| {
+        let selected = appearance.accent.eq_ignore_ascii_case(hex);
+        button(theme, name)
+            .variant(if selected {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            })
+            .size(ControlSize::Small)
+            .on_press(Message::AccentChanged(hex.to_owned()))
+    };
 
-    let accent_input = text_input("#RRGGBB", &appearance.accent)
-        .on_input(Message::AccentChanged)
-        .padding(6)
-        .size(13)
-        .width(110)
-        .style(move |_theme, status: iced::widget::text_input::Status| {
-            text_input_style(
-                palette,
-                matches!(status, iced::widget::text_input::Status::Focused { .. }),
-            )
+    let accent_swatch = container(Space::new())
+        .width(Length::Fixed(18.0 * theme.scale))
+        .height(Length::Fixed(18.0 * theme.scale))
+        .style({
+            let accent = crate::config::parse_color(&appearance.accent);
+            move |_iced_theme| iced::widget::container::Style {
+                background: Some(iced::Background::Color(accent)),
+                border: iced::Border {
+                    color: palette.border_strong,
+                    width: 1.0,
+                    radius: 999.0.into(),
+                },
+                ..iced::widget::container::Style::default()
+            }
         });
 
-    column![
-        section(palette, "Theme", setting_row("Appearance", themes)),
-        section(
-            palette,
-            "Accent",
-            column![swatches, setting_row("Custom colour", accent_input)].spacing(8)
-        ),
-        section(
-            palette,
-            "Typography",
-            column![
-                setting_row(
-                    "Font size",
-                    row![
-                        text(format!("{} px", appearance.font_size)).size(12),
-                        slider(11.0..=26.0, f32::from(appearance.font_size), |value| {
-                            Message::FontSizeChanged(value)
-                        })
-                        .width(180),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ),
-                setting_row(
-                    "Interface scale",
-                    row![
-                        text(format!("{:.2}×", appearance.ui_scale)).size(12),
-                        slider(0.8..=2.0, appearance.ui_scale, Message::ScaleChanged).width(180),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ),
-            ]
-            .spacing(6),
-        ),
-        section(
-            palette,
-            "Layout",
-            column![
-                check("Compact mode", appearance.compact, Message::CompactChanged),
-                setting_row(
-                    "Button spacing",
-                    row![
-                        text(format!("{} px", appearance.button_spacing)).size(12),
-                        slider(2.0..=14.0, f32::from(appearance.button_spacing), |value| {
-                            Message::SpacingChanged(value)
-                        })
-                        .width(180),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ),
-            ]
-            .spacing(6),
-        ),
+    let accent_input = text_input(theme, "#RRGGBB", &state.accent_input)
+        .on_input(Message::AccentChanged)
+        .width(Length::Fixed(130.0 * theme.scale));
+
+    let accent_rows = column![
+        row![
+            accent_swatch,
+            preset(presets[0].0, presets[0].1),
+            preset(presets[1].0, presets[1].1),
+            preset(presets[2].0, presets[2].1),
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center),
+        row![
+            preset(presets[3].0, presets[3].1),
+            preset(presets[4].0, presets[4].1),
+            accent_input,
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center),
     ]
-    .spacing(2)
-    .into()
+    .spacing(theme.space(Gap::Sm));
+
+    settings_page_content(
+        theme,
+        vec![
+            settings_section(
+                theme,
+                "Theme",
+                "Use light or dark colors, or follow the operating system.",
+                setting_row(
+                    theme,
+                    "Color mode",
+                    "The window and all shared components update immediately.",
+                    modes,
+                ),
+            ),
+            settings_section(
+                theme,
+                "Accent",
+                "Fern green is the default. Choose a preset or enter any hex color.",
+                accent_rows,
+            ),
+            settings_section(
+                theme,
+                "Typography and scale",
+                "Text remains readable and controls grow with the interface.",
+                column![
+                    slider_row(
+                        theme,
+                        "Font size",
+                        format!("{} px", appearance.font_size),
+                        slider(
+                            11.0..=26.0,
+                            f32::from(appearance.font_size),
+                            Message::FontSizeChanged
+                        )
+                        .width(Length::Fixed(190.0 * theme.scale))
+                        .style(app_theme::slider_style(theme)),
+                    ),
+                    slider_row(
+                        theme,
+                        "Interface scale",
+                        format!("{:.2}×", appearance.ui_scale),
+                        slider(0.8..=2.0, appearance.ui_scale, Message::ScaleChanged)
+                            .width(Length::Fixed(190.0 * theme.scale))
+                            .style(app_theme::slider_style(theme)),
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+            settings_section(
+                theme,
+                "Layout",
+                "Compact mode tightens spacing for smaller windows.",
+                column![
+                    setting_row(
+                        theme,
+                        "Compact mode",
+                        "Reduces spacing between calculator keys.",
+                        switch(theme, appearance.compact, "").on_toggle(Message::CompactChanged),
+                    ),
+                    slider_row(
+                        theme,
+                        "Key spacing",
+                        format!("{} px", appearance.button_spacing),
+                        slider(
+                            2.0..=14.0,
+                            f32::from(appearance.button_spacing),
+                            Message::SpacingChanged,
+                        )
+                        .width(Length::Fixed(190.0 * theme.scale))
+                        .style(app_theme::slider_style(theme)),
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+            settings_section(
+                theme,
+                "Accessibility",
+                "Preferences apply to the whole interface.",
+                column![
+                    setting_row(
+                        theme,
+                        "Reduce motion",
+                        "Removes non-essential animation durations.",
+                        switch(theme, state.config.accessibility.reduced_motion, "",)
+                            .on_toggle(Message::ReducedMotionChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "High contrast",
+                        "Strengthens borders and removes muted text.",
+                        switch(theme, state.config.accessibility.high_contrast, "")
+                            .on_toggle(Message::HighContrastChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Larger text",
+                        "Increases every text role by 15 percent.",
+                        switch(theme, state.config.accessibility.large_text, "")
+                            .on_toggle(Message::LargeTextChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Visible focus",
+                        "Shows a focus ring on inputs and controls that support it.",
+                        switch(theme, state.config.accessibility.focus_visible, "")
+                            .on_toggle(Message::FocusVisibleChanged),
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+        ],
+    )
 }
 
-fn calculator(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
+fn calculator<'a>(state: &'a crate::app::AppState, theme: &Theme) -> Element<'a, Message> {
     let settings = &state.config.calculator;
 
-    let modes = segmented(
-        CalculatorMode::all()
-            .iter()
-            .map(|mode| (*mode, mode.label(), Message::DefaultModeChanged(*mode))),
-        settings.default_mode,
-        palette,
-    );
-    let rounding = segmented(
-        RoundingMode::all()
-            .iter()
-            .map(|mode| (*mode, mode.label(), Message::RoundingChanged(*mode))),
-        settings.rounding,
-        palette,
-    );
-    let angles = segmented(
-        AngleMode::all()
-            .iter()
-            .map(|mode| (*mode, mode.label(), Message::AngleChanged(*mode))),
-        settings.angle,
-        palette,
-    );
+    let default_mode = dropdown(
+        theme,
+        CalculatorMode::all().to_vec(),
+        Some(settings.default_mode),
+        Message::DefaultModeChanged,
+    )
+    .width(Length::Fixed(170.0 * theme.scale));
+
+    let rounding = dropdown(
+        theme,
+        RoundingMode::all().to_vec(),
+        Some(settings.rounding),
+        Message::RoundingChanged,
+    )
+    .width(Length::Fixed(180.0 * theme.scale));
+
+    let angle = dropdown(
+        theme,
+        AngleMode::all().to_vec(),
+        Some(settings.angle),
+        Message::AngleChanged,
+    )
+    .width(Length::Fixed(150.0 * theme.scale));
+
+    let notation = dropdown(
+        theme,
+        ScientificNotation::all().to_vec(),
+        Some(settings.notation),
+        Message::NotationChanged,
+    )
+    .width(Length::Fixed(150.0 * theme.scale));
+
     let separators = segmented(
+        theme,
         [
             ('.', ".", Message::DecimalSeparatorChanged(".".to_owned())),
             (',', ",", Message::DecimalSeparatorChanged(",".to_owned())),
         ],
         settings.decimal_separator_char(),
-        palette,
-    );
-    let notations = segmented(
-        ScientificNotation::all().iter().map(|notation| {
-            (
-                *notation,
-                notation.label(),
-                Message::NotationChanged(*notation),
-            )
-        }),
-        settings.notation,
-        palette,
     );
 
-    column![
-        section(palette, "Default mode", setting_row("On startup", modes)),
-        section(
-            palette,
-            "Numbers",
-            column![
+    settings_page_content(
+        theme,
+        vec![
+            settings_section(
+                theme,
+                "Default mode",
+                "Choose which calculator opens when Softfern Calc starts.",
                 setting_row(
-                    "Decimal precision",
-                    row![
-                        text(format!("{} places", settings.precision)).size(12),
-                        slider(0.0..=28.0, settings.precision as f32, |value| {
-                            Message::PrecisionChanged(value)
-                        })
-                        .width(180),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
+                    theme,
+                    "On startup",
+                    "Only used when Restore previous calculator mode is enabled.",
+                    default_mode,
                 ),
-                setting_row("Rounding", rounding),
-                setting_row("Decimal separator", separators),
-                check(
-                    "Thousands separator",
-                    settings.thousands_separator,
-                    Message::GroupingChanged
-                ),
-            ]
-            .spacing(6),
-        ),
-        section(
-            palette,
-            "Scientific",
-            column![
-                setting_row("Angle unit", angles),
-                setting_row("Scientific notation", notations),
-            ]
-            .spacing(6),
-        ),
-    ]
-    .spacing(2)
-    .into()
-}
-
-fn general(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let general = &state.config.general;
-    let startup = check(
-        "Launch on system startup",
-        general.launch_on_startup,
-        Message::StartupChanged,
-    );
-
-    column![
-        section(
-            palette,
-            "Window",
-            column![
-                check(
-                    "Always on top",
-                    general.always_on_top,
-                    Message::AlwaysOnTopChanged
-                ),
-                check(
-                    "Remember window size",
-                    general.remember_size,
-                    Message::RememberSizeChanged
-                ),
-                check(
-                    "Remember window position",
-                    general.remember_position,
-                    Message::RememberPositionChanged
-                ),
-            ]
-            .spacing(6),
-        ),
-        section(
-            palette,
-            "Data",
-            column![
-                check(
-                    "Save calculation history",
-                    general.save_history,
-                    Message::SaveHistoryChanged
-                ),
-                check(
-                    "Restore previous calculator mode",
-                    general.restore_mode,
-                    Message::RestoreModeChanged
-                ),
-                if crate::platform::startup_supported() {
-                    startup
-                } else {
-                    text("Launch on startup is unavailable on this platform")
-                        .size(12)
-                        .into()
-                },
-            ]
-            .spacing(6),
-        ),
-    ]
-    .spacing(2)
-    .into()
-}
-
-fn about(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let logo = icon::view::<Message>(Icon::Calculator, 56, palette.accent_text);
-
-    column![
-        row![logo, column![
-            text(APP_NAME).size(22),
-            text(APP_SLOGAN).size(13).color(palette.muted),
-        ]
-        .spacing(4)]
-        .spacing(14)
-        .align_y(Alignment::Center),
-        section(palette,
-            "Application",
-            column![
-                setting_row("Version", text(APP_VERSION).size(13)),
-                setting_row("Organization", text("Softfern").size(13)),
-                setting_row(
-                    "Repository",
-                    label_button(
-                        "github.com/Softfern/Softfern-Calc",
-                        Some(Icon::Github),
-                        palette,
-                        Kind::Secondary,
-                        Some(Message::OpenRepository),
+            ),
+            settings_section(
+                theme,
+                "Numbers",
+                "Control precision and how results are formatted.",
+                column![
+                    slider_row(
+                        theme,
+                        "Decimal precision",
+                        format!("{} places", settings.precision),
+                        slider(
+                            0.0..=28.0,
+                            settings.precision as f32,
+                            Message::PrecisionChanged
+                        )
+                        .width(Length::Fixed(190.0 * theme.scale))
+                        .style(app_theme::slider_style(theme)),
                     ),
-                ),
-            ]
-            .spacing(6),
-        ),
-        section(palette,
-            "Licenses",
-            column![
-                text("Softfern Calc is free and open-source software licensed under the MIT License.")
-                    .size(13),
-                text("Icons: Hugeicons Stroke Rounded (free), MIT License. Hugeicons is a trademark of Hugeicons.")
-                    .size(13),
-                text("Third-party dependency licenses are listed in THIRD_PARTY_LICENSES.md in the repository.")
-                    .size(13)
-                    .color(palette.muted),
-                row![
-                    icon_button(
-                        Icon::Info,
-                        "Open the project repository for license files",
-                        14,
-                        palette,
-                        Kind::Ghost,
-                        Some(Message::OpenRepository),
+                    setting_row(
+                        theme,
+                        "Rounding",
+                        "Applied when a result has more digits than the precision.",
+                        rounding,
                     ),
-                    text("No telemetry, analytics, accounts or internet connection required.")
-                        .size(12)
-                        .color(palette.muted),
+                    setting_row(
+                        theme,
+                        "Decimal separator",
+                        "Display only; input accepts both separators.",
+                        separators,
+                    ),
+                    setting_row(
+                        theme,
+                        "Thousands separator",
+                        "Groups digits for easier reading.",
+                        switch(theme, settings.thousands_separator, "")
+                            .on_toggle(Message::GroupingChanged),
+                    ),
                 ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(6),
-        ),
-        text(format!("Repository: {REPOSITORY_URL}"))
-            .size(11)
-            .color(palette.muted),
+                .spacing(theme.space(Gap::Sm)),
+            ),
+            settings_section(
+                theme,
+                "Scientific",
+                "Angles and notation for the scientific calculator.",
+                column![
+                    setting_row(
+                        theme,
+                        "Angle unit",
+                        "Used by trigonometric functions and angle conversions.",
+                        angle,
+                    ),
+                    setting_row(
+                        theme,
+                        "Scientific notation",
+                        "Choose when very large or small results use exponents.",
+                        notation,
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+        ],
+    )
+}
+
+fn general<'a>(state: &'a crate::app::AppState, theme: &Theme) -> Element<'a, Message> {
+    let general = &state.config.general;
+
+    let startup: Element<'_, Message> = if crate::platform::startup_supported() {
+        switch(theme, general.launch_on_startup, "")
+            .on_toggle(Message::StartupChanged)
+            .into()
+    } else {
+        ui_text::caption(theme, "Unavailable on this platform").into()
+    };
+
+    settings_page_content(
+        theme,
+        vec![
+            settings_section(
+                theme,
+                "Window",
+                "Keep Softfern Calc where you need it.",
+                column![
+                    setting_row(
+                        theme,
+                        "Always on top",
+                        "Keeps the calculator above other windows.",
+                        switch(theme, general.always_on_top, "")
+                            .on_toggle(Message::AlwaysOnTopChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Remember window size",
+                        "Restores the last window size on launch.",
+                        switch(theme, general.remember_size, "")
+                            .on_toggle(Message::RememberSizeChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Remember window position",
+                        "Restores the last window position on launch.",
+                        switch(theme, general.remember_position, "")
+                            .on_toggle(Message::RememberPositionChanged),
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+            settings_section(
+                theme,
+                "History and startup",
+                "Your data stays on this computer.",
+                column![
+                    setting_row(
+                        theme,
+                        "Save calculation history",
+                        "When disabled, new results are not written to disk.",
+                        switch(theme, general.save_history, "")
+                            .on_toggle(Message::SaveHistoryChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Restore previous calculator mode",
+                        "Reopens the mode you used last.",
+                        switch(theme, general.restore_mode, "")
+                            .on_toggle(Message::RestoreModeChanged),
+                    ),
+                    setting_row(
+                        theme,
+                        "Launch on system startup",
+                        "Starts Softfern Calc when you sign in.",
+                        startup,
+                    ),
+                ]
+                .spacing(theme.space(Gap::Sm)),
+            ),
+            settings_section(
+                theme,
+                "Privacy",
+                "No account is required and nothing leaves this device.",
+                ui_text::body(
+                    theme,
+                    "Softfern Calc has no telemetry, analytics, advertising or update checks. \
+                 Settings and history are stored locally.",
+                )
+                .color(theme.ui_palette().text_secondary),
+            ),
+        ],
+    )
+}
+
+fn about<'a>(theme: &Theme) -> Element<'a, Message> {
+    let info = about_info(&crate::metadata());
+    let about = about_page(theme, &info);
+
+    let footer = container(
+        row![
+            ui_text::caption(
+                theme,
+                format!(
+                    "Powered by Softfern Core {} and Softfern UI.",
+                    softfern_core::VERSION,
+                ),
+            ),
+            Space::new().width(Length::Fill),
+            button(theme, "Open repository")
+                .icon(Icon::ExternalLink)
+                .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .on_press(Message::OpenRepository),
+        ]
+        .spacing(theme.space(Gap::Sm))
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([theme.space(Gap::Md), theme.space(Gap::Xl)])
+    .style({
+        let footer_theme = theme.clone();
+        move |_iced_theme| softfern_ui::styles::page(&footer_theme)
+    });
+
+    column![container(about).height(Length::Fill), footer]
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
+}
+
+fn settings_page_content<'a>(
+    theme: &Theme,
+    sections: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut content = column![].width(Length::Fill);
+    for section in sections {
+        content = content.push(section);
+    }
+    content.spacing(theme.space(Gap::Xl)).into()
+}
+
+fn slider_row<'a>(
+    theme: &Theme,
+    title: &'static str,
+    value: String,
+    control: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    row![
+        column![ui_text::body(theme, title), ui_text::caption(theme, value),]
+            .spacing(theme.space(Gap::Xs))
+            .width(Length::Fill),
+        control.into(),
     ]
-    .spacing(6)
+    .spacing(theme.space(Gap::Lg))
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
     .into()
 }

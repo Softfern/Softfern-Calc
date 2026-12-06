@@ -1,12 +1,14 @@
 [package]
 name = "softfern-calc"
-version = "0.3.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 authors = ["Softfern contributors"]
 description = "Simple software for everyone. A fast, private, open-source native calculator."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/Softfern/Softfern-Calc"
+homepage = "https://github.com/Softfern/Softfern-Calc"
 keywords = ["calculator", "desktop", "iced", "rust"]
 categories = ["gui", "science"]
 
@@ -19,7 +21,11 @@ name = "softfern-calc"
 path = "src/main.rs"
 
 [dependencies]
-iced = { version = "0.14", features = ["svg", "fira-sans"] }
+softfern-core = { version = "0.1.0", features = ["ui"] }
+softfern-ui = "0.1.0"
+softfern-icons = "0.1.0"
+softfern-config = { version = "0.1.0", default-features = false, features = ["json"] }
+iced = "0.14"
 iced_winit = "0.14"
 rust_decimal = { version = "1", features = ["macros"] }
 serde = { version = "1", features = ["derive"] }
