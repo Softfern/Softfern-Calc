@@ -150,10 +150,12 @@ not contain analytics, advertising, tracking, accounts or update checks.
 | macOS 11+ (Apple Silicon) | Supported: app bundle |
 | macOS 11+ (Intel) | Supported: app bundle |
 
-Release packages are built and tested by the Windows, Linux and macOS jobs in
-[CI](.github/workflows/ci.yml) and the
-[release workflow](.github/workflows/release.yml). Packages are only published
-after every platform job succeeds.
+Release packages are built by the
+[release workflow](.github/workflows/release.yml) after the same code passes
+formatting, Clippy, tests and a release build in
+[CI](.github/workflows/ci.yml) on Windows, Linux and macOS. The macOS x86-64
+package is cross-compiled on Apple Silicon and is not executed by CI. Packages
+are only published after every platform job succeeds.
 
 ## Limitations
 
