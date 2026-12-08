@@ -66,6 +66,16 @@ jobs:
       - name: Build
         run: cargo build --release --target ${{ matrix.rust-target }}
 
+      - name: Generate Windows taskbar icon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Emits the ICO taskbar icon from the committed in-code generator bin.
+          cargo run --release --bin generate_ico
+          if (-not (Test-Path 'packaging/windows/softfern-calc.ico')) {
+            Write-Error "ICO was not generated"
+          }
+
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh

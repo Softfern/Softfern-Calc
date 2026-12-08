@@ -73,9 +73,19 @@ fn open_path(_target: &str) -> Result<()> {
 /// Generates the RGBA window icon in code: a fern-green badge with a small
 /// calculator mark. No external image decoder or runtime file lookup.
 pub fn app_icon(size: u32) -> Vec<u8> {
-    let size = size.clamp(16, 128);
+    let size = size.clamp(16, 256);
+    draw_fern_badge_icon(size)
+}
+
+/// Draws the fern-green badge icon with a small calculator mark.
+///
+/// Windows needs icon sizes up to 256×256 so Explorer and the taskbar can
+/// show the application icon instead of falling back to a generic executable
+/// mark. All sizes share the same drawing logic.
+fn draw_fern_badge_icon(size: u32) -> Vec<u8> {
     let mut pixels = vec![0_u8; (size * size * 4) as usize];
     let accent = (47_u8, 112_u8, 68_u8);
+    let body = (247_u8, 250_u8, 245_u8);
 
     for y in 0..size {
         for x in 0..size {
@@ -93,7 +103,7 @@ pub fn app_icon(size: u32) -> Vec<u8> {
                     if in_display || button {
                         (accent.0, accent.1, accent.2, 255)
                     } else {
-                        (247, 250, 245, 255)
+                        (body.0, body.1, body.2, 255)
                     }
                 } else {
                     (accent.0, accent.1, accent.2, 255)
@@ -109,6 +119,57 @@ pub fn app_icon(size: u32) -> Vec<u8> {
         }
     }
     pixels
+}
+
+/// Returns an ICO resource containing the standard Windows taskbar sizes
+/// (16, 24, 32, 48, 64, 128 and 256 pixels) as RGBA bitmap blocks with a
+/// simple DIY ICO header. This is used by the Windows installer so the
+/// installed executable and shortcuts carry the Softfern taskbar icon.
+#[cfg(windows)]
+pub fn app_icon_ico() -> Vec<u8> {
+    use std::io::Write;
+
+    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
+    let mut image_data = Vec::new();
+    let mut dir_entries = Vec::new();
+
+    let mut offset = 6u32 + sizes.len() as u32 * 16;
+    for size in sizes {
+        let rgba = draw_fern_badge_icon(size);
+        let width = if size >= 256 { 0 } else { size as u8 };
+        let height = if size >= 256 { 0 } else { size as u8 };
+        let entry = [
+            width,
+            height,
+            0, // color count
+            0, // reserved
+            0,
+            1,  // color planes
+            32, // bits per pixel
+            (rgba.len() as u32).to_le_bytes()[0],
+            (rgba.len() as u32).to_le_bytes()[1],
+            (rgba.len() as u32).to_le_bytes()[2],
+            (rgba.len() as u32).to_le_bytes()[3],
+            offset.to_le_bytes()[0],
+            offset.to_le_bytes()[1],
+            offset.to_le_bytes()[2],
+            offset.to_le_bytes()[3],
+        ];
+        dir_entries.extend_from_slice(&entry);
+        image_data.extend_from_slice(&rgba);
+        offset += rgba.len() as u32;
+    }
+
+    let mut out = Vec::new();
+    out.write_all(&[
+        0, 0, // reserved
+        1, 0, // type: icon
+    ])
+    .ok();
+    out.write_all(&(sizes.len() as u16).to_le_bytes()).ok();
+    out.extend_from_slice(&dir_entries);
+    out.extend_from_slice(&image_data);
+    out
 }
 
 fn rounded_rect(

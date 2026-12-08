@@ -20,6 +20,10 @@ path = "src/lib.rs"
 name = "softfern-calc"
 path = "src/main.rs"
 
+[[bin]]
+name = "generate_ico"
+path = "src/generate_ico.rs"
+
 [dependencies]
 softfern-core = { version = "0.1.0", features = ["ui"] }
 softfern-ui = "0.1.0"

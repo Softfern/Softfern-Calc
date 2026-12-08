@@ -88,12 +88,12 @@ fn main() -> Result<(), iced_winit::Error> {
 
 fn main_window_settings() -> iced::window::Settings {
     let config = softfern_calc::config::Config::load();
-    let rgba = softfern_calc::platform::app_icon(64);
+    let rgba = softfern_calc::platform::app_icon(256);
     iced::window::Settings {
         size: iced::Size::new(config.general.window_width, config.general.window_height),
         min_size: Some(iced::Size::new(600.0, 420.0)),
         position: iced::window::Position::Centered,
-        icon: iced::window::icon::from_rgba(rgba, 64, 64).ok(),
+        icon: iced::window::icon::from_rgba(rgba, 256, 256).ok(),
         ..iced::window::Settings::default()
     }
 }

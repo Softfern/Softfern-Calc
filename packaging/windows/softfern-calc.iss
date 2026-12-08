@@ -31,6 +31,7 @@ ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 LicenseFile=..\..\LICENSE
 UninstallDisplayIcon={app}\{#MyAppExeName}
+SetupIconFile=..\..\packaging\windows\softfern-calc.ico
 
 [Files]
 Source: "..\..\target\x86_64-pc-windows-msvc\release\softfern-calc.exe"; DestDir: "{app}"; Flags: ignoreversion
